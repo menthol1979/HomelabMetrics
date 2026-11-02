@@ -78,9 +78,15 @@ HOSTS = {
         "port": 61208,
         "cpu_temp_label": "Package id 0",
         "is_backup_host": False,
-        # Dell OptiPlex 3060 Micro - no PWM fan sensor exposed via
-        # Glances/lm-sensors on Linux (see FAN_LABEL below).
-        "has_fan": False,
+        # Upgraded (Oct 2026) from the 8500T OptiPlex 3060 Micro (no
+        # readable fan sensor - that box is Penelope now) to an i3-13100T
+        # OptiPlex, whose dell_smm driver DOES expose one - confirmed
+        # live via /api/4/sensors: label "CPU Fan", unit "R" (RPM),
+        # type "fan_speed". Different label than Argos/Selene's Pi
+        # Active-Cooler "pwmfan 0" (config.FAN_LABEL's default), so this
+        # host overrides it - see GlancesClient._parse_sensors.
+        "has_fan": True,
+        "fan_label": "CPU Fan",
     },
     "penelope": {
         "display_name": "Penelope",
@@ -123,6 +129,9 @@ NVME_SENSOR_LABELS = {
     "nvme_sensor2_temp": "Sensor 2",
 }
 
+# Default fan sensor label - the Raspberry Pi Active Coolers on Argos/
+# Selene. Overridden per-host where it doesn't apply (Alcyone's "fan_label"
+# above) - see GlancesClient._parse_sensors.
 FAN_LABEL = "pwmfan 0"
 
 # SMART attribute keys (Glances' `smart` plugin, pySMART-derived), looked

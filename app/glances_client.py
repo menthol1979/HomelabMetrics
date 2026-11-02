@@ -74,10 +74,33 @@ class GlancesClient:
         out["nvme_composite_warn"], out["nvme_composite_crit"] = self._sane_thresholds(composite_entry)
         out["nvme_composite_temp_slow"] = self._coerce_temp(composite_entry)
 
-        fan_entry = by_label.get(config.FAN_LABEL)
-        out["fan_rpm"] = fan_entry.get("value") if fan_entry else None
+        # Per-host override (Alcyone's "CPU Fan" vs. the Pi Active
+        # Coolers' "pwmfan 0" default) - see config.py's FAN_LABEL and
+        # each host's "fan_label".
+        fan_entry = by_label.get(self.cfg.get("fan_label", config.FAN_LABEL))
+        out["fan_rpm"] = self._coerce_fan_rpm(fan_entry)
 
         return out
+
+    @staticmethod
+    def _coerce_fan_rpm(entry: dict | None) -> float | None:
+        """Same spirit as _coerce_temp, inverted: a real collision seen
+        on Alcyone's own sensors - Glances returned two different entries
+        both labeled "dell_smm 0", one a 57C temperature and the other a
+        1368 RPM fan speed, same label, different sensor category. Only
+        trust a value whose unit says RPM (when Glances bothers to send
+        one) and that falls in a plausible range for a case/CPU fan."""
+        if not entry:
+            return None
+        value = entry.get("value")
+        if not isinstance(value, (int, float)):
+            return None
+        unit = entry.get("unit")
+        if unit not in (None, "R", "RPM"):
+            return None
+        if not (0 <= value <= 20000):
+            return None
+        return float(value)
 
     @staticmethod
     def _coerce_temp(entry: dict | None) -> float | None:
