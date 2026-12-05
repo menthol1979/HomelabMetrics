@@ -81,7 +81,7 @@ HOSTS = {
         # Upgraded (Oct 2026) from the 8500T OptiPlex 3060 Micro (no
         # readable fan sensor - that box is Penelope now) to an i3-13100T
         # OptiPlex, whose dell_smm driver DOES expose one - confirmed
-        # live via /api/4/sensors: label "CPU Fan", unit "R" (RPM),
+        # live via /api/5/sensors: label "CPU Fan", unit "R" (RPM),
         # type "fan_speed". Different label than Argos/Selene's Pi
         # Active-Cooler "pwmfan 0" (config.FAN_LABEL's default), so this
         # host overrides it - see GlancesClient._parse_sensors.

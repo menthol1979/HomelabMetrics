@@ -52,7 +52,7 @@ SLOW_FIELDS = [
     # Penelope-only (see config.py's "has_second_drive") - not DB columns
     # either, just carried over the WebSocket like slow_updated_at. None
     # on every other host, since glances_client.py only populates these
-    # when a host's /api/4/smart reports more than one drive.
+    # when a host's /api/5/smart reports more than one drive.
     "extra_drive_label", "extra_drive_temp", "extra_drive_reallocated_sectors",
 ]
 

@@ -1,7 +1,16 @@
 """
-Slow-tier async client for a single host's Glances (v4) REST API: NVMe
+Slow-tier async client for a single host's Glances (v5) REST API: NVMe
 Sensor 1/2, fan RPM, per-host warn/crit thresholds (all from /sensors),
 plus critical_warning/media_errors/percentage_used (from /smart).
+
+Glances dropped /api/4 entirely (confirmed via a live 404 on Alcyone,
+Dec 2026) in favor of /api/5, which also restructured both endpoints'
+responses: the list is now wrapped as {"data": [...]}  (handled once in
+_get() below) and each /smart drive entry's numbered attributes moved
+from flat dict values keyed "1".."23" to a proper "attributes" list -
+see _parse_smart() below. The per-attribute "key" vocabulary itself
+(criticalWarning, percentageUsed, Temperature_Celsius, ...) is
+unchanged, so config.SMART_KEYS still applies as-is.
 
 cpu_temp and the NVMe composite temperature are deliberately NOT
 fetched here any more - those come from HomeLab-Pi5's web mirror at the
@@ -28,12 +37,19 @@ class GlancesClient:
     def __init__(self, host_key: str, host_cfg: dict[str, Any]):
         self.host_key = host_key
         self.cfg = host_cfg
-        self.base_url = f"http://{host_cfg['ip']}:{host_cfg['port']}/api/4"
+        self.base_url = f"http://{host_cfg['ip']}:{host_cfg['port']}/api/5"
 
     async def _get(self, client: httpx.AsyncClient, path: str) -> Any:
         resp = await client.get(f"{self.base_url}/{path}", timeout=config.HTTP_TIMEOUT)
         resp.raise_for_status()
-        return resp.json()
+        payload = resp.json()
+        # /api/5 wraps list endpoints as {"data": [...], "time_since_update":
+        # ..., ...} instead of the bare list /api/4 used to return -
+        # unwrap it here once so _parse_sensors/_parse_smart don't need
+        # to know about the envelope at all.
+        if isinstance(payload, dict) and isinstance(payload.get("data"), list):
+            return payload["data"]
+        return payload
 
     async def poll_slow(self, client: httpx.AsyncClient) -> dict[str, Any] | None:
         """Fetch /sensors + /smart for this host and normalize the
@@ -140,7 +156,7 @@ class GlancesClient:
 
     def _parse_smart(self, smart: list[dict[str, Any]]) -> dict[str, Any]:
         """Most hosts in this fleet have exactly one drive (NVMe), whose
-        /api/4/smart entry uses NVMe SMART-log keys - criticalWarning,
+        /api/5/smart entry uses NVMe SMART-log keys - criticalWarning,
         percentageUsed, integrityErrors, etc, matching config.SMART_KEYS.
         Penelope has a second, differently-shaped drive too (the Crucial
         BX500 SATA SSD backing DRBD's replicated volume), which reports
@@ -162,20 +178,25 @@ class GlancesClient:
         extra_drive: dict[str, Any] | None = None
 
         for drive in smart:
-            # Numbered SMART attributes live as dict values keyed
-            # "1".."23"; look each one up by its "key" field rather than
-            # assuming a fixed numeric index (not guaranteed stable
-            # across versions or drive types).
+            # /api/5 moved each drive's numbered SMART attributes into a
+            # proper "attributes" list (each entry carrying its own
+            # "key" field) instead of /api/4's flat dict values keyed
+            # "1".."23" - look each one up by its "key" field either way,
+            # rather than assuming a fixed numeric index (never
+            # guaranteed stable across versions or drive types).
             by_attr_key = {
                 attr.get("key"): attr
-                for attr in drive.values()
+                for attr in drive.get("attributes", [])
                 if isinstance(attr, dict) and "key" in attr
             }
             if primary_attrs is None and any(k in by_attr_key for k in config.SMART_KEYS.values()):
                 primary_attrs = {k: v.get("value") for k, v in by_attr_key.items()}
                 continue
             if extra_drive is None:
-                extra_drive = {"device": drive.get("DeviceName"), "attrs": by_attr_key}
+                # /api/5 dropped the separate "DeviceName" field in
+                # favor of a combined "name" (e.g. "sda
+                # CT240BX500SSD1") - use that instead.
+                extra_drive = {"device": drive.get("name"), "attrs": by_attr_key}
 
         if primary_attrs:
             for field, attr_key in config.SMART_KEYS.items():
