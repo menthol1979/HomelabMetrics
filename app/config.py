@@ -129,6 +129,15 @@ NVME_SENSOR_LABELS = {
     "nvme_sensor2_temp": "Sensor 2",
 }
 
+# Glances REST API versions to try per host, newest first -
+# glances_client.py's GlancesClient._get() probes these in order and
+# caches whichever one a host actually answers on. Needed because the
+# fleet is mid-migration: Alcyone/Penelope (rebuilt more recently)
+# speak only /api/5, Argos/Selene still only answer on /api/4 (confirmed
+# live, Dec 2026). Add a new version here (newest first) rather than
+# replacing "4" outright, until every host's Glances image is upgraded.
+GLANCES_API_VERSIONS = ("5", "4")
+
 # Default fan sensor label - the Raspberry Pi Active Coolers on Argos/
 # Selene. Overridden per-host where it doesn't apply (Alcyone's "fan_label"
 # above) - see GlancesClient._parse_sensors.

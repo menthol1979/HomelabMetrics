@@ -30,12 +30,19 @@ itself. Polling is split into three pieces instead:
   — see "Known limitation" further down for the same fallback kicking in
   for any host if the mirror itself goes down.
 - **Slow tier (every 60s per host, `SLOW_POLL_INTERVAL`):** a direct,
-  low-frequency call to each host's own `/api/4/sensors` and
-  `/api/4/smart` for the handful of fields the mirror doesn't carry:
-  NVMe Sensor 1/2, fan RPM, each host's own warn/crit thresholds, and
-  the NVMe `critical_warning`/`media_errors`/`percentage_used` fields.
-  These change slowly, so 60s is plenty, and this tier's load is
-  negligible next to HomeLab-Pi5's continuous 3s poll.
+  low-frequency call to each host's own Glances `/sensors` and `/smart`
+  for the handful of fields the mirror doesn't carry: NVMe Sensor 1/2,
+  fan RPM, each host's own warn/crit thresholds, and the NVMe
+  `critical_warning`/`media_errors`/`percentage_used` fields. These
+  change slowly, so 60s is plenty, and this tier's load is negligible
+  next to HomeLab-Pi5's continuous 3s poll. The fleet is currently
+  mid-migration across two Glances API versions at once — Alcyone/
+  Penelope (rebuilt more recently) answer only on `/api/5`, Argos/
+  Selene still only answer on `/api/4` — so `glances_client.py` probes
+  `config.GLANCES_API_VERSIONS` per host and caches whichever version
+  actually works, rather than assuming one version fleet-wide. Once
+  every host's Glances image is upgraded, `/api/4` can be dropped from
+  that list.
 - **Backup events (push, not polled):** each host's backup job calls
   `POST /api/backup-events/start` before it runs and
   `POST /api/backup-events/finish` after, with a bearer token
@@ -80,12 +87,18 @@ project doesn't poll at all.
 
 | Metric | Source |
 | --- | --- |
-| CPU temperature | HomeLab-Pi5 web mirror, `cpu_temp_c` (guarded by `has_cpu_temp`) for Alcyone/Argos/Selene; Penelope (not in that mirror) falls back to `/api/4/sensors`, label `Package id 0` — slow tier |
-| NVMe composite temp | HomeLab-Pi5 web mirror, `ssd_temp_c` (guarded by `has_ssd_temp`) for Alcyone/Argos/Selene; Penelope falls back to `/api/4/sensors`, label `Composite` — slow tier |
-| NVMe Sensor 1 / Sensor 2 temps | `/api/4/sensors`, labels `Sensor 1` / `Sensor 2` (same labels on all four hosts) — slow tier |
-| NVMe critical-warning flag, percentage-used (wear), media errors | `/api/4/smart`, looked up by the attribute's `key` field (`criticalWarning`, `percentageUsed`, `integrityErrors` — Glances' name for nvme-cli's `media_errors`) — slow tier |
-| Fan RPM | `/api/4/sensors`, label `pwmfan 0` — present on Argos/Selene's Active Coolers, absent on Alcyone and Penelope (same fanless OptiPlex 3060 Micro case) — slow tier |
+| CPU temperature | HomeLab-Pi5 web mirror, `cpu_temp_c` (guarded by `has_cpu_temp`) for Alcyone/Argos/Selene; Penelope (not in that mirror) falls back to Glances `/sensors`, label `Package id 0` — slow tier |
+| NVMe composite temp | HomeLab-Pi5 web mirror, `ssd_temp_c` (guarded by `has_ssd_temp`) for Alcyone/Argos/Selene; Penelope falls back to Glances `/sensors`, label `Composite` — slow tier |
+| NVMe Sensor 1 / Sensor 2 temps | Glances `/sensors`, labels `Sensor 1` / `Sensor 2` (same labels on all four hosts) — slow tier |
+| NVMe critical-warning flag, percentage-used (wear), media errors | Glances `/smart`, looked up by the attribute's `key` field (`criticalWarning`, `percentageUsed`, `integrityErrors` — Glances' name for nvme-cli's `media_errors`) — slow tier |
+| Fan RPM | Glances `/sensors`, label `pwmfan 0` — present on Argos/Selene's Active Coolers, absent on Alcyone and Penelope (same fanless OptiPlex 3060 Micro case) — slow tier |
 | Backup events | pushed by each host's backup job to `/api/backup-events/start` and `/finish` |
+
+All "Glances `/sensors`"/"Glances `/smart`" rows above go through
+whichever REST API version that host currently answers on
+(`config.GLANCES_API_VERSIONS`, see "How it works" above) — Argos and
+Selene are still on `/api/4`, Alcyone and Penelope on `/api/5`, as of
+Dec 2026.
 
 All temperature readings (fast-tier mirror and slow-tier Glances alike)
 are range-checked (0-150°C, and Celsius-unit-checked where Glances

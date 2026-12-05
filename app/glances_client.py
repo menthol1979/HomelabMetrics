@@ -1,16 +1,25 @@
 """
-Slow-tier async client for a single host's Glances (v5) REST API: NVMe
+Slow-tier async client for a single host's Glances REST API: NVMe
 Sensor 1/2, fan RPM, per-host warn/crit thresholds (all from /sensors),
 plus critical_warning/media_errors/percentage_used (from /smart).
 
-Glances dropped /api/4 entirely (confirmed via a live 404 on Alcyone,
-Dec 2026) in favor of /api/5, which also restructured both endpoints'
-responses: the list is now wrapped as {"data": [...]}  (handled once in
-_get() below) and each /smart drive entry's numbered attributes moved
-from flat dict values keyed "1".."23" to a proper "attributes" list -
-see _parse_smart() below. The per-attribute "key" vocabulary itself
-(criticalWarning, percentageUsed, Temperature_Celsius, ...) is
-unchanged, so config.SMART_KEYS still applies as-is.
+The fleet is mid-migration across two Glances API versions at once,
+not on a single shared version - confirmed Dec 2026 when Alcyone/
+Penelope (rebuilt more recently during the HA cluster work) came up
+speaking only /api/5, while Argos/Selene still 404 on /api/5 and only
+answer on /api/4. /api/5 also restructured both endpoints' responses:
+the list is now wrapped as {"data": [...]} instead of a bare list, and
+each /smart drive entry's numbered attributes moved from flat dict
+values keyed "1".."23" to a proper "attributes" list - see
+_parse_smart()/_drive_attrs_and_label() below. The per-attribute "key"
+vocabulary itself (criticalWarning, percentageUsed,
+Temperature_Celsius, ...) is unchanged across both versions, so
+config.SMART_KEYS still applies as-is to either shape.
+
+_get() below probes config.GLANCES_API_VERSIONS (newest first) per
+host and caches whichever version actually answers, so this keeps
+working regardless of which hosts have been upgraded yet, and recovers
+on its own (next poll) once a host's Glances image does get updated.
 
 cpu_temp and the NVMe composite temperature are deliberately NOT
 fetched here any more - those come from HomeLab-Pi5's web mirror at the
@@ -37,19 +46,48 @@ class GlancesClient:
     def __init__(self, host_key: str, host_cfg: dict[str, Any]):
         self.host_key = host_key
         self.cfg = host_cfg
-        self.base_url = f"http://{host_cfg['ip']}:{host_cfg['port']}/api/5"
+        # Which API version last worked for this host, if any - None
+        # until the first successful poll. One GlancesClient instance
+        # lives for the whole run_slow_poller loop (see poller.py), so
+        # this persists across polls instead of re-probing every tick.
+        self._api_version: str | None = None
 
     async def _get(self, client: httpx.AsyncClient, path: str) -> Any:
-        resp = await client.get(f"{self.base_url}/{path}", timeout=config.HTTP_TIMEOUT)
-        resp.raise_for_status()
-        payload = resp.json()
-        # /api/5 wraps list endpoints as {"data": [...], "time_since_update":
-        # ..., ...} instead of the bare list /api/4 used to return -
-        # unwrap it here once so _parse_sensors/_parse_smart don't need
-        # to know about the envelope at all.
-        if isinstance(payload, dict) and isinstance(payload.get("data"), list):
-            return payload["data"]
-        return payload
+        # Try the cached version first (if any) for a one-request happy
+        # path, then whatever's left of config.GLANCES_API_VERSIONS -
+        # this also means a host that gets upgraded (or rolled back)
+        # between polls is picked up automatically on the very next
+        # poll, since every version is still attempted in order.
+        order = [self._api_version] if self._api_version else []
+        order += [v for v in config.GLANCES_API_VERSIONS if v not in order]
+
+        last_404: httpx.Response | None = None
+        for version in order:
+            url = f"http://{self.cfg['ip']}:{self.cfg['port']}/api/{version}/{path}"
+            resp = await client.get(url, timeout=config.HTTP_TIMEOUT)
+            if resp.status_code == 404:
+                # This host doesn't speak this API version - not an
+                # error, just try the next one.
+                last_404 = resp
+                continue
+            resp.raise_for_status()
+            self._api_version = version
+            payload = resp.json()
+            # /api/5 wraps list endpoints as {"data": [...], "time_since_update":
+            # ..., ...} instead of the bare list /api/4 returns - unwrap
+            # it here once so _parse_sensors/_parse_smart don't need to
+            # know which version answered.
+            if isinstance(payload, dict) and isinstance(payload.get("data"), list):
+                return payload["data"]
+            return payload
+
+        # Every known version 404'd for this host - surface the last
+        # 404 as a normal HTTP error so poll_slow's except clause logs
+        # "host unreachable" and keeps serving last-known-good values,
+        # same as any other failure, instead of raising something that
+        # slips past that catch.
+        self._api_version = None
+        last_404.raise_for_status()
 
     async def poll_slow(self, client: httpx.AsyncClient) -> dict[str, Any] | None:
         """Fetch /sensors + /smart for this host and normalize the
@@ -154,9 +192,35 @@ class GlancesClient:
         crit = crit if isinstance(crit, (int, float)) and crit < 200 else None
         return warn, crit
 
+    @staticmethod
+    def _drive_attrs_and_label(drive: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+        """Normalizes one /smart drive entry to (attributes-by-key,
+        device label) regardless of which Glances API version produced
+        it, since the fleet currently has hosts on both at once (see
+        this module's docstring): /api/5 nests numbered attributes in
+        an "attributes" list and names the drive "name"; /api/4
+        scattered them as flat dict values keyed "1".."23" and named
+        the drive "DeviceName" instead. Look each attribute up by its
+        own "key" field either way, rather than assuming a fixed
+        numeric index (never guaranteed stable across versions or
+        drive types)."""
+        if isinstance(drive.get("attributes"), list):
+            by_key = {
+                attr.get("key"): attr
+                for attr in drive["attributes"]
+                if isinstance(attr, dict) and "key" in attr
+            }
+            return by_key, drive.get("name")
+        by_key = {
+            attr.get("key"): attr
+            for attr in drive.values()
+            if isinstance(attr, dict) and "key" in attr
+        }
+        return by_key, drive.get("DeviceName")
+
     def _parse_smart(self, smart: list[dict[str, Any]]) -> dict[str, Any]:
         """Most hosts in this fleet have exactly one drive (NVMe), whose
-        /api/5/smart entry uses NVMe SMART-log keys - criticalWarning,
+        /smart entry uses NVMe SMART-log keys - criticalWarning,
         percentageUsed, integrityErrors, etc, matching config.SMART_KEYS.
         Penelope has a second, differently-shaped drive too (the Crucial
         BX500 SATA SSD backing DRBD's replicated volume), which reports
@@ -178,25 +242,12 @@ class GlancesClient:
         extra_drive: dict[str, Any] | None = None
 
         for drive in smart:
-            # /api/5 moved each drive's numbered SMART attributes into a
-            # proper "attributes" list (each entry carrying its own
-            # "key" field) instead of /api/4's flat dict values keyed
-            # "1".."23" - look each one up by its "key" field either way,
-            # rather than assuming a fixed numeric index (never
-            # guaranteed stable across versions or drive types).
-            by_attr_key = {
-                attr.get("key"): attr
-                for attr in drive.get("attributes", [])
-                if isinstance(attr, dict) and "key" in attr
-            }
+            by_attr_key, device_label = self._drive_attrs_and_label(drive)
             if primary_attrs is None and any(k in by_attr_key for k in config.SMART_KEYS.values()):
                 primary_attrs = {k: v.get("value") for k, v in by_attr_key.items()}
                 continue
             if extra_drive is None:
-                # /api/5 dropped the separate "DeviceName" field in
-                # favor of a combined "name" (e.g. "sda
-                # CT240BX500SSD1") - use that instead.
-                extra_drive = {"device": drive.get("name"), "attrs": by_attr_key}
+                extra_drive = {"device": device_label, "attrs": by_attr_key}
 
         if primary_attrs:
             for field, attr_key in config.SMART_KEYS.items():
