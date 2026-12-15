@@ -55,6 +55,7 @@ SLOW_FIELDS = [
     # for a drive that doesn't match the NVMe-shaped config.SMART_KEYS
     # (classic ATA SMART attributes instead - see _parse_smart).
     "extra_drive_label", "extra_drive_temp", "extra_drive_reallocated_sectors",
+    "extra_drive_wear_pct",
 ]
 
 

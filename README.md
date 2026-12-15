@@ -89,7 +89,7 @@ project doesn't poll at all.
 | --- | --- |
 | CPU temperature | HomeLab-Pi5 web mirror, `cpu_temp_c` (guarded by `has_cpu_temp`) for Alcyone/Argos/Selene; Penelope (not in that mirror) falls back to Glances `/sensors`, label `Package id 0` — slow tier |
 | NVMe composite temp, Sensor 1 / Sensor 2, critical-warning flag, percentage-used (wear), media errors | NVMe-only (see `has_nvme` below) — HomeLab-Pi5 web mirror for composite temp on Alcyone/Argos/Selene; Glances `/sensors` labels `Composite`/`Sensor 1`/`Sensor 2`, and `/smart` attribute keys `criticalWarning`/`percentageUsed`/`integrityErrors`, for the rest — slow tier |
-| Drive temperature, reallocated-sector count (non-NVMe drive) | Glances `/smart`, whichever attribute key the drive's vendor actually uses (`Temperature_Celsius`/`Airflow_Temperature_Cel`, `Reallocated_Event_Count`/`Reallocated_Sector_Ct` - see `GlancesClient.ATA_TEMP_KEYS`/`ATA_REALLOCATED_KEYS`) — only Penelope has one of these right now — slow tier |
+| Drive temperature, reallocated-sector count, estimated wear % (non-NVMe drive) | Glances `/smart`, whichever attribute key the drive's vendor actually uses (`Temperature_Celsius`/`Airflow_Temperature_Cel`, `Reallocated_Event_Count`/`Reallocated_Sector_Ct`, `Wear_Leveling_Count` - see `GlancesClient.ATA_TEMP_KEYS`/`ATA_REALLOCATED_KEYS`/`ATA_WEAR_KEYS`) — only Penelope has one of these right now — slow tier |
 | Fan RPM | Glances `/sensors`, label `pwmfan 0` on Argos/Selene's Active Coolers, `CPU Fan` on Alcyone/Penelope's dell_smm-driven OptiPlex Micros (`has_fan`/`fan_label` per host) — slow tier |
 | Backup events | pushed by each host's backup job to `/api/backup-events/start` and `/finish` |
 

@@ -231,6 +231,22 @@ class GlancesClient:
     # either vendor's spelling is universal.
     ATA_TEMP_KEYS = ("Temperature_Celsius", "Airflow_Temperature_Cel")
     ATA_REALLOCATED_KEYS = ("Reallocated_Event_Count", "Reallocated_Sector_Ct")
+    # Wear/life-remaining is a separate, narrower list from the two
+    # above - deliberately NOT including Crucial/Micron's
+    # "Percent_Lifetime_Remain" (attribute 202), since its raw-value
+    # polarity is genuinely ambiguous and model/firmware-dependent even
+    # in vendor documentation (see the comment where this was first
+    # investigated, below). "Wear_Leveling_Count" (attribute 177) is
+    # safe to add here because Samsung's own SMART-attributes whitepaper
+    # documents its normalized value explicitly as "percentage of
+    # remaining P/E cycles" - unambiguous polarity, counting down from
+    # ~100 as the drive wears. Confirmed against a real Samsung 870 EVO
+    # (Penelope, Dec 2026). Add a vendor's key here only once its
+    # documentation (not just a forum guess) confirms the same
+    # unambiguous meaning - see _coerce_ata_wear_pct below for how it's
+    # converted to a "percentage used" to match the NVMe wear row's
+    # sense (higher = more worn).
+    ATA_WEAR_KEYS = ("Wear_Leveling_Count",)
 
     @staticmethod
     def _first_attr(attrs: dict[str, Any], keys: tuple[str, ...]) -> dict | None:
@@ -261,6 +277,7 @@ class GlancesClient:
         out["extra_drive_label"] = None
         out["extra_drive_temp"] = None
         out["extra_drive_reallocated_sectors"] = None
+        out["extra_drive_wear_pct"] = None
         if not smart:
             return out
 
@@ -287,14 +304,9 @@ class GlancesClient:
             out["extra_drive_reallocated_sectors"] = self._coerce_ata_count(
                 self._first_attr(extra_drive["attrs"], self.ATA_REALLOCATED_KEYS)
             )
-            # Deliberately NOT surfacing a wear-percentage attribute
-            # (e.g. attribute 202 "Percent_Lifetime_Remain" on the old
-            # Crucial drive) - its raw-value polarity (percent used vs.
-            # percent remaining) is genuinely ambiguous and model/
-            # firmware-dependent even in vendor documentation, and
-            # showing it backwards would be worse than not showing it.
-            # Reallocated-sector count and temperature are unambiguous
-            # across all ATA drives instead.
+            out["extra_drive_wear_pct"] = self._coerce_ata_wear_pct(
+                self._first_attr(extra_drive["attrs"], self.ATA_WEAR_KEYS)
+            )
 
         return out
 
@@ -332,3 +344,24 @@ class GlancesClient:
             return int(raw)
         except (TypeError, ValueError):
             return None
+
+    @staticmethod
+    def _coerce_ata_wear_pct(attr: dict | None) -> int | None:
+        """Samsung's Wear_Leveling_Count (see ATA_WEAR_KEYS above) uses
+        its NORMALIZED "value" field, not "raw" - a 0-100-ish scale
+        starting near 100 (fresh) and counting down as the drive wears,
+        per Samsung's own documentation. Converted here to a used
+        percentage (100 - value) so it reads the same direction as the
+        NVMe wear row (higher = more worn), and range-checked the same
+        way as every other coerced field - a value outside 0-100 is
+        treated as missing rather than trusted."""
+        if not attr:
+            return None
+        value = attr.get("value")
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            return None
+        if not (0 <= value <= 100):
+            return None
+        return 100 - value

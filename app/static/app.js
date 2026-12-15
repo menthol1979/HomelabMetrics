@@ -87,6 +87,7 @@
         <div class="drive-divider" data-f="extra_drive_label">—</div>
         <div class="metric-row"><span class="label">Temperature</span><span class="value na" data-f="extra_drive_temp">—</span></div>
         <div class="metric-row"><span class="label">Reallocated sectors</span><span class="value na" data-f="extra_drive_reallocated_sectors">—</span></div>
+        <div class="metric-row"><span class="label">Wear (estimated)</span><span class="value na" data-f="extra_drive_wear_pct">—</span></div>
       ` : "";
       const nvmeSection = h.has_nvme ? `
         <div class="metric-row"><span class="label">NVMe composite</span><span class="value na" data-f="nvme_composite_temp">—</span></div>
@@ -147,6 +148,7 @@
     set("extra_drive_reallocated_sectors",
       m.extra_drive_reallocated_sectors === null || m.extra_drive_reallocated_sectors === undefined ? "—" : String(m.extra_drive_reallocated_sectors),
       m.extra_drive_reallocated_sectors > 0 ? "warn" : (m.extra_drive_reallocated_sectors === 0 ? "ok" : "na"));
+    set("extra_drive_wear_pct", fmtPct(m.extra_drive_wear_pct), m.extra_drive_wear_pct > 20 ? "warn" : "ok");
 
     if (m.in_backup_window) card.classList.add("in-backup");
   }
