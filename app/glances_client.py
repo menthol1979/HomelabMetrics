@@ -218,19 +218,45 @@ class GlancesClient:
         }
         return by_key, drive.get("DeviceName")
 
+    # ATA SMART attribute names are vendor-assigned, not standardized -
+    # different drives report conceptually-equivalent readings under
+    # different names (and sometimes genuinely different attribute IDs
+    # that just happen to track something similar). Confirmed across
+    # two real drives so far: Penelope's old Crucial BX500 used
+    # "Temperature_Celsius"/"Reallocated_Event_Count"; its replacement,
+    # a Samsung 870 EVO (Dec 2026 hardware swap - single SATA SSD now,
+    # no NVMe at all), uses "Airflow_Temperature_Cel"/
+    # "Reallocated_Sector_Ct" instead. Each list below is tried in
+    # order, first match wins - add to these rather than assuming
+    # either vendor's spelling is universal.
+    ATA_TEMP_KEYS = ("Temperature_Celsius", "Airflow_Temperature_Cel")
+    ATA_REALLOCATED_KEYS = ("Reallocated_Event_Count", "Reallocated_Sector_Ct")
+
+    @staticmethod
+    def _first_attr(attrs: dict[str, Any], keys: tuple[str, ...]) -> dict | None:
+        for key in keys:
+            if key in attrs:
+                return attrs[key]
+        return None
+
     def _parse_smart(self, smart: list[dict[str, Any]]) -> dict[str, Any]:
-        """Most hosts in this fleet have exactly one drive (NVMe), whose
-        /smart entry uses NVMe SMART-log keys - criticalWarning,
-        percentageUsed, integrityErrors, etc, matching config.SMART_KEYS.
-        Penelope has a second, differently-shaped drive too (the Crucial
-        BX500 SATA SSD backing DRBD's replicated volume), which reports
-        classic ATA SMART attributes (Reallocated_Event_Count,
-        Temperature_Celsius, ...) under a completely different key
-        vocabulary - so rather than assume smart[0] is always "the"
-        drive, find whichever entry actually matches config.SMART_KEYS
-        and treat that as primary; anything else found is surfaced
-        separately as an "extra" drive instead of being forced into the
-        NVMe-shaped fields it doesn't have."""
+        """Most hosts in this fleet have an NVMe drive, whose /smart
+        entry uses NVMe SMART-log keys - criticalWarning,
+        percentageUsed, integrityErrors, etc, matching config.SMART_KEYS
+        - so rather than assume smart[0] is always "the" drive, find
+        whichever entry actually matches config.SMART_KEYS and treat
+        that as primary. Any other drive found (classic ATA SMART
+        attributes, a completely different key vocabulary - see
+        ATA_TEMP_KEYS/ATA_REALLOCATED_KEYS above) is surfaced separately
+        via the extra_drive_* fields instead of being forced into the
+        NVMe-shaped fields it doesn't have.
+
+        Penelope (see config.py's "has_nvme": False) has no NVMe drive
+        at all as of its Dec 2026 hardware swap - just one SATA SSD -
+        so for that host primary_attrs never matches anything and the
+        sole drive naturally ends up as the "extra" one below; the
+        frontend hides the now-permanently-empty NVMe rows for any host
+        with has_nvme false instead of showing them as blank."""
         out: dict[str, Any] = {field: None for field in config.SMART_KEYS}
         out["extra_drive_label"] = None
         out["extra_drive_temp"] = None
@@ -255,17 +281,20 @@ class GlancesClient:
 
         if extra_drive:
             out["extra_drive_label"] = extra_drive["device"]
-            out["extra_drive_temp"] = self._coerce_ata_temp(extra_drive["attrs"].get("Temperature_Celsius"))
-            out["extra_drive_reallocated_sectors"] = self._coerce_ata_count(
-                extra_drive["attrs"].get("Reallocated_Event_Count")
+            out["extra_drive_temp"] = self._coerce_ata_temp(
+                self._first_attr(extra_drive["attrs"], self.ATA_TEMP_KEYS)
             )
-            # Deliberately NOT surfacing attribute 202 "Percent_Lifetime_Remain"
-            # as a wear percentage - its raw-value polarity (percent used
-            # vs. percent remaining) is genuinely ambiguous and model/
-            # firmware-dependent even in vendor documentation for this
-            # exact drive family, and showing it backwards would be worse
-            # than not showing it. Reallocated-sector count and
-            # temperature are unambiguous across all ATA drives instead.
+            out["extra_drive_reallocated_sectors"] = self._coerce_ata_count(
+                self._first_attr(extra_drive["attrs"], self.ATA_REALLOCATED_KEYS)
+            )
+            # Deliberately NOT surfacing a wear-percentage attribute
+            # (e.g. attribute 202 "Percent_Lifetime_Remain" on the old
+            # Crucial drive) - its raw-value polarity (percent used vs.
+            # percent remaining) is genuinely ambiguous and model/
+            # firmware-dependent even in vendor documentation, and
+            # showing it backwards would be worse than not showing it.
+            # Reallocated-sector count and temperature are unambiguous
+            # across all ATA drives instead.
 
         return out
 

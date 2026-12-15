@@ -39,9 +39,12 @@ CREATE TABLE IF NOT EXISTS metrics (
     nvme_composite_crit REAL,
     in_backup_window INTEGER NOT NULL DEFAULT 0,
     -- Penelope-only (config.py's has_second_drive): temperature of its
-    -- second, non-NVMe drive (the DRBD-backing SATA SSD). NULL for
-    -- every other host. See _migrate_add_column below for how this
-    -- lands on a database that predates this column.
+    -- non-NVMe drive, reporting classic ATA SMART attributes instead
+    -- (currently a single Samsung 870 EVO SATA SSD - see config.py's
+    -- "has_nvme"/"has_second_drive" comments for the Dec 2026 hardware
+    -- history). NULL for every other host. See _migrate_add_column
+    -- below for how this lands on a database that predates this
+    -- column.
     extra_drive_temp REAL
 );
 CREATE INDEX IF NOT EXISTS idx_metrics_host_ts ON metrics (host, ts);

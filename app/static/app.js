@@ -74,25 +74,33 @@
       card.className = "host-card";
       card.id = `card-${h.key}`;
       card.style.setProperty("--host-color", hostColor(h.key));
-      // Penelope only (has_second_drive) - its DRBD-backing SATA SSD
-      // reports completely different SMART attributes than the system
-      // NVMe above (see glances_client.py), so it gets its own small
-      // section rather than being squeezed into the NVMe-shaped rows.
+      // has_second_drive gates showing the drive-info block at all
+      // (label/temperature/reallocated sectors for whichever drive
+      // reports classic ATA SMART attributes instead of NVMe ones -
+      // see glances_client.py's _parse_smart). has_nvme gates the
+      // NVMe-shaped rows above it: a host with no NVMe at all
+      // (Penelope, since its Dec 2026 hardware swap - see config.py)
+      // would otherwise show those rows permanently blank, so they're
+      // hidden instead, and its one drive's info becomes the de facto
+      // primary section rather than a bolted-on "extra" one.
       const extraDriveSection = h.has_second_drive ? `
         <div class="drive-divider" data-f="extra_drive_label">—</div>
         <div class="metric-row"><span class="label">Temperature</span><span class="value na" data-f="extra_drive_temp">—</span></div>
         <div class="metric-row"><span class="label">Reallocated sectors</span><span class="value na" data-f="extra_drive_reallocated_sectors">—</span></div>
+      ` : "";
+      const nvmeSection = h.has_nvme ? `
+        <div class="metric-row"><span class="label">NVMe composite</span><span class="value na" data-f="nvme_composite_temp">—</span></div>
+        <div class="metric-row"><span class="label">NVMe sensor 1 / 2</span><span class="value na" data-f="nvme_sensors">—</span></div>
+        <div class="metric-row"><span class="label">Wear (percentage used)</span><span class="value na" data-f="nvme_percentage_used">—</span></div>
+        <div class="metric-row"><span class="label">Critical warning</span><span class="value na" data-f="nvme_critical_warning">—</span></div>
+        <div class="metric-row"><span class="label">Media errors</span><span class="value na" data-f="nvme_media_errors">—</span></div>
       ` : "";
       card.innerHTML = `
         <div class="card-head">
           <div class="name"><span class="swatch"></span>${h.display_name}<span class="stale-badge">STALE</span></div>
           <div class="hero na" data-f="cpu_temp"><span class="v">—</span><span class="unit">°C CPU</span></div>
         </div>
-        <div class="metric-row"><span class="label">NVMe composite</span><span class="value na" data-f="nvme_composite_temp">—</span></div>
-        <div class="metric-row"><span class="label">NVMe sensor 1 / 2</span><span class="value na" data-f="nvme_sensors">—</span></div>
-        <div class="metric-row"><span class="label">Wear (percentage used)</span><span class="value na" data-f="nvme_percentage_used">—</span></div>
-        <div class="metric-row"><span class="label">Critical warning</span><span class="value na" data-f="nvme_critical_warning">—</span></div>
-        <div class="metric-row"><span class="label">Media errors</span><span class="value na" data-f="nvme_media_errors">—</span></div>
+        ${nvmeSection}
         <div class="metric-row"><span class="label">Fan speed</span><span class="value na" data-f="fan_rpm">—</span></div>
         ${extraDriveSection}
       `;
@@ -346,31 +354,40 @@
     return !!state.hosts.find((h) => h.key === hostKey)?.has_second_drive;
   }
 
+  function hostHasNvme(hostKey) {
+    return state.hosts.find((h) => h.key === hostKey)?.has_nvme !== false;
+  }
+
   function buildRightOption(rows, latestThresholds) {
-    const nvmeData = movingAverage(rows.map((r) => [r.ts, r.nvme_composite_temp]), smoothingWindow(rows.length));
+    const series = [];
 
-    const nvmeWarn = latestThresholds.nvme_composite_warn ?? DEFAULT_THRESHOLDS.nvme_composite_temp.warn;
-    const nvmeCrit = latestThresholds.nvme_composite_crit ?? DEFAULT_THRESHOLDS.nvme_composite_temp.crit;
+    // A host with no NVMe at all (Penelope, since its Dec 2026
+    // hardware swap to a single SATA SSD - see config.py's "has_nvme")
+    // would otherwise draw a permanently-flat, empty NVMe composite
+    // line - skip it entirely instead rather than show a meaningless
+    // series.
+    if (hostHasNvme(state.activeHost)) {
+      const nvmeData = movingAverage(rows.map((r) => [r.ts, r.nvme_composite_temp]), smoothingWindow(rows.length));
+      const nvmeWarn = latestThresholds.nvme_composite_warn ?? DEFAULT_THRESHOLDS.nvme_composite_temp.warn;
+      const nvmeCrit = latestThresholds.nvme_composite_crit ?? DEFAULT_THRESHOLDS.nvme_composite_temp.crit;
+      series.push(glowSeries("NVMe composite", "#ff9f5c", nvmeData, {
+        markLine: {
+          symbol: "none", label: { formatter: "{b} {c}°", color: "#8794ab", distance: 4 },
+          lineStyle: { type: "dashed" },
+          data: [
+            { yAxis: nvmeWarn, lineStyle: { color: "#ffb545" }, name: "Warn", label: { position: "insideStartBottom" } },
+            { yAxis: nvmeCrit, lineStyle: { color: "#ff4d6d" }, name: "Crit", label: { position: "insideStartTop" } },
+          ],
+        },
+      }));
+    }
 
-    const nvmeSeries = glowSeries("NVMe composite", "#ff9f5c", nvmeData, {
-      markLine: {
-        symbol: "none", label: { formatter: "{b} {c}°", color: "#8794ab", distance: 4 },
-        lineStyle: { type: "dashed" },
-        data: [
-          { yAxis: nvmeWarn, lineStyle: { color: "#ffb545" }, name: "Warn", label: { position: "insideStartBottom" } },
-          { yAxis: nvmeCrit, lineStyle: { color: "#ff4d6d" }, name: "Crit", label: { position: "insideStartTop" } },
-        ],
-      },
-    });
-    const series = [nvmeSeries];
-
-    // Penelope only - its second (SATA) drive has no Glances-reported
-    // warn/crit thresholds (ATA SMART doesn't carry them the way
-    // nvme-cli's sensors do), so this series gets no markLine, just the
-    // trend line itself on the same 20-100C axis as NVMe composite.
+    // This drive's ATA SMART data has no Glances-reported warn/crit
+    // thresholds (unlike nvme-cli's sensors), so this series gets no
+    // markLine, just the trend line itself on the same 20-100C axis.
     if (hostHasSecondDrive(state.activeHost)) {
       const extraData = movingAverage(rows.map((r) => [r.ts, r.extra_drive_temp]), smoothingWindow(rows.length));
-      series.push(glowSeries("SATA SSD (DRBD)", "#5ce6b8", extraData, {}));
+      series.push(glowSeries("SATA SSD", "#5ce6b8", extraData, {}));
     }
 
     return {
@@ -410,11 +427,19 @@
       leftSeries.push({ data: rows.map((r) => [r.ts, r.fan_rpm]) });
     }
     chartLeft.setOption({ series: leftSeries });
-    chartRight.setOption({
-      series: [
-        { data: movingAverage(rows.map((r) => [r.ts, r.nvme_composite_temp]), window) },
-      ],
-    });
+    // Must mirror buildRightOption's series order exactly - ECharts'
+    // partial setOption({series: [...]}) updates by array position, so
+    // a host with has_nvme false (Penelope) has the SATA SSD series at
+    // index 0, not the NVMe one, and pushing nvme_composite_temp data
+    // into that slot would silently overwrite the wrong line.
+    const rightSeries = [];
+    if (hostHasNvme(state.activeHost)) {
+      rightSeries.push({ data: movingAverage(rows.map((r) => [r.ts, r.nvme_composite_temp]), window) });
+    }
+    if (hostHasSecondDrive(state.activeHost)) {
+      rightSeries.push({ data: movingAverage(rows.map((r) => [r.ts, r.extra_drive_temp]), window) });
+    }
+    chartRight.setOption({ series: rightSeries });
   }
 
   // ---------- Backup events table ----------

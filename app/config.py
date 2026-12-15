@@ -97,16 +97,28 @@ HOSTS = {
         # planning per the HA runbook) - flip this once it posts its
         # own /api/backup-events.
         "is_backup_host": False,
-        # Same physical box as Alcyone used to be (the old 8500T
-        # OptiPlex 3060 Micro, repurposed as the standby node) - no PWM
-        # fan sensor for the same reason Alcyone has none.
-        "has_fan": False,
-        # Penelope is the only host in this fleet with two drives: the
-        # system NVMe (nvme0) and the Crucial BX500 SATA SSD that backs
-        # DRBD's replicated volume. glances_client.py identifies the
-        # NVMe one by its SMART attribute vocabulary (same as every
-        # other host) and surfaces the second, differently-shaped ATA
-        # SMART drive separately - see GlancesClient._parse_smart.
+        # Dec 2026: Penelope was rebuilt on totally new hardware - same
+        # dell_smm-driven i3-13100T OptiPlex family as Alcyone's current
+        # box, confirmed via live /sensors (label "CPU Fan", unit "R",
+        # same dell_smm 0 collision pattern as Alcyone - see
+        # GlancesClient._coerce_fan_rpm). Overrides config.FAN_LABEL the
+        # same way Alcyone does.
+        "has_fan": True,
+        "fan_label": "CPU Fan",
+        # Dec 2026 hardware swap: Penelope's old dual-drive layout
+        # (system NVMe + a separate Crucial BX500 SATA SSD backing
+        # DRBD) is gone - it now has exactly one drive, a single Samsung
+        # 870 EVO SATA SSD backing everything (system + DRBD's
+        # replicated volume together). No NVMe at all any more, so
+        # GlancesClient._parse_smart's NVMe-shaped fields
+        # (config.SMART_KEYS) never match anything for this host -
+        # has_nvme tells the frontend to hide those rows instead of
+        # showing them permanently blank. has_second_drive still gates
+        # showing the drive-info block itself; for Penelope that block
+        # is now its *only* drive, not a second one, but the flag name
+        # (and the extra_drive_* field names behind it) stuck rather
+        # than renaming everything for a cosmetic-only reason.
+        "has_nvme": False,
         "has_second_drive": True,
     },
 }

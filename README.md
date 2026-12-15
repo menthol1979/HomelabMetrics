@@ -88,10 +88,9 @@ project doesn't poll at all.
 | Metric | Source |
 | --- | --- |
 | CPU temperature | HomeLab-Pi5 web mirror, `cpu_temp_c` (guarded by `has_cpu_temp`) for Alcyone/Argos/Selene; Penelope (not in that mirror) falls back to Glances `/sensors`, label `Package id 0` — slow tier |
-| NVMe composite temp | HomeLab-Pi5 web mirror, `ssd_temp_c` (guarded by `has_ssd_temp`) for Alcyone/Argos/Selene; Penelope falls back to Glances `/sensors`, label `Composite` — slow tier |
-| NVMe Sensor 1 / Sensor 2 temps | Glances `/sensors`, labels `Sensor 1` / `Sensor 2` (same labels on all four hosts) — slow tier |
-| NVMe critical-warning flag, percentage-used (wear), media errors | Glances `/smart`, looked up by the attribute's `key` field (`criticalWarning`, `percentageUsed`, `integrityErrors` — Glances' name for nvme-cli's `media_errors`) — slow tier |
-| Fan RPM | Glances `/sensors`, label `pwmfan 0` — present on Argos/Selene's Active Coolers, absent on Alcyone and Penelope (same fanless OptiPlex 3060 Micro case) — slow tier |
+| NVMe composite temp, Sensor 1 / Sensor 2, critical-warning flag, percentage-used (wear), media errors | NVMe-only (see `has_nvme` below) — HomeLab-Pi5 web mirror for composite temp on Alcyone/Argos/Selene; Glances `/sensors` labels `Composite`/`Sensor 1`/`Sensor 2`, and `/smart` attribute keys `criticalWarning`/`percentageUsed`/`integrityErrors`, for the rest — slow tier |
+| Drive temperature, reallocated-sector count (non-NVMe drive) | Glances `/smart`, whichever attribute key the drive's vendor actually uses (`Temperature_Celsius`/`Airflow_Temperature_Cel`, `Reallocated_Event_Count`/`Reallocated_Sector_Ct` - see `GlancesClient.ATA_TEMP_KEYS`/`ATA_REALLOCATED_KEYS`) — only Penelope has one of these right now — slow tier |
+| Fan RPM | Glances `/sensors`, label `pwmfan 0` on Argos/Selene's Active Coolers, `CPU Fan` on Alcyone/Penelope's dell_smm-driven OptiPlex Micros (`has_fan`/`fan_label` per host) — slow tier |
 | Backup events | pushed by each host's backup job to `/api/backup-events/start` and `/finish` |
 
 All "Glances `/sensors`"/"Glances `/smart`" rows above go through
@@ -99,6 +98,16 @@ whichever REST API version that host currently answers on
 (`config.GLANCES_API_VERSIONS`, see "How it works" above) — Argos and
 Selene are still on `/api/4`, Alcyone and Penelope on `/api/5`, as of
 Dec 2026.
+
+Penelope has no NVMe drive at all as of a Dec 2026 hardware swap - it's
+a single Samsung 870 EVO SATA SSD now (previously a system NVMe plus a
+separate Crucial BX500 SATA SSD backing DRBD). `config.HOSTS["penelope"]`'s
+`has_nvme: False` tells the frontend to hide the NVMe-shaped rows for
+that host entirely rather than show them permanently blank; its one
+drive's temperature/reallocated-sector-count still comes through via
+the same `has_second_drive`-gated fields other hosts would use for a
+secondary ATA drive, since nothing else in this fleet currently has
+one.
 
 All temperature readings (fast-tier mirror and slow-tier Glances alike)
 are range-checked (0-150°C, and Celsius-unit-checked where Glances
