@@ -89,7 +89,7 @@ project doesn't poll at all.
 | --- | --- |
 | CPU temperature | HomeLab-Pi5 web mirror, `cpu_temp_c` (guarded by `has_cpu_temp`) for Alcyone/Argos/Selene; Penelope (not in that mirror) falls back to Glances `/sensors`, label `Package id 0` — slow tier |
 | NVMe composite temp, Sensor 1 / Sensor 2, critical-warning flag, percentage-used (wear), media errors | NVMe-only (see `has_nvme` below) — HomeLab-Pi5 web mirror for composite temp on Alcyone/Argos/Selene; Glances `/sensors` labels `Composite`/`Sensor 1`/`Sensor 2`, and `/smart` attribute keys `criticalWarning`/`percentageUsed`/`integrityErrors`, for the rest — slow tier |
-| Drive temperature, reallocated-sector count, estimated wear % (non-NVMe drive) | Glances `/smart`, whichever attribute key the drive's vendor actually uses (`Temperature_Celsius`/`Airflow_Temperature_Cel`, `Reallocated_Event_Count`/`Reallocated_Sector_Ct`, `Wear_Leveling_Count` - see `GlancesClient.ATA_TEMP_KEYS`/`ATA_REALLOCATED_KEYS`/`ATA_WEAR_KEYS`) — only Penelope has one of these right now — slow tier |
+| Drive temperature, reallocated-sector count, estimated wear % (non-NVMe drive) | Glances `/smart`, whichever attribute key the drive's vendor actually uses (`Temperature_Celsius`/`Airflow_Temperature_Cel`, `Reallocated_Event_Count`/`Reallocated_Sector_Ct`, `Wear_Leveling_Count` - see `GlancesClient.ATA_TEMP_KEYS`/`ATA_REALLOCATED_KEYS`/`ATA_WEAR_KEYS`) — gated on `has_second_drive`; no host currently has one, but this stays ready for the next drive swap — slow tier |
 | Fan RPM | Glances `/sensors`, label `pwmfan 0` on Argos/Selene's Active Coolers, `CPU Fan` on Alcyone/Penelope's dell_smm-driven OptiPlex Micros (`has_fan`/`fan_label` per host) — slow tier |
 | Backup events | pushed by each host's backup job to `/api/backup-events/start` and `/finish` |
 
@@ -99,15 +99,23 @@ whichever REST API version that host currently answers on
 Selene are still on `/api/4`, Alcyone and Penelope on `/api/5`, as of
 Dec 2026.
 
-Penelope has no NVMe drive at all as of a Dec 2026 hardware swap - it's
-a single Samsung 870 EVO SATA SSD now (previously a system NVMe plus a
-separate Crucial BX500 SATA SSD backing DRBD). `config.HOSTS["penelope"]`'s
-`has_nvme: False` tells the frontend to hide the NVMe-shaped rows for
-that host entirely rather than show them permanently blank; its one
-drive's temperature/reallocated-sector-count still comes through via
-the same `has_second_drive`-gated fields other hosts would use for a
-secondary ATA drive, since nothing else in this fleet currently has
-one.
+Penelope's drive has genuinely changed twice within days of each other
+in Dec 2026, each confirmed via live `/sensors` + `/smart` rather than
+assumed: originally a system NVMe plus a separate Crucial BX500 SATA
+SSD backing DRBD, then briefly a single Samsung 870 EVO SATA SSD with
+no NVMe at all (`has_nvme: False`, its one drive routed through the
+`has_second_drive`-gated ATA fields), and as of Dec 16 2026 a single
+Samsung 990 PRO NVMe with no second drive - the same shape as Argos,
+Selene, and Alcyone. `config.HOSTS["penelope"]` now leaves `has_nvme`/
+`has_second_drive` unset so it takes the same defaults (`True`/`False`)
+as those three hosts, and its panel renders identically to Alcyone's -
+same dell_smm/`CPU Fan` chassis, same single-NVMe drive shape, so the
+same card sections in the same order. The `has_nvme`/`has_second_drive`
+flags (and the ATA alias-key machinery in `GlancesClient`) stay in the
+codebase for whenever a host's drive layout next diverges from that
+shape, rather than being torn out - see `config.py`'s `HOSTS["penelope"]`
+comment for the full history and the "don't assume the next swap"
+warning.
 
 All temperature readings (fast-tier mirror and slow-tier Glances alike)
 are range-checked (0-150°C, and Celsius-unit-checked where Glances

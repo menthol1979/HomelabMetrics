@@ -102,24 +102,31 @@ HOSTS = {
         # box, confirmed via live /sensors (label "CPU Fan", unit "R",
         # same dell_smm 0 collision pattern as Alcyone - see
         # GlancesClient._coerce_fan_rpm). Overrides config.FAN_LABEL the
-        # same way Alcyone does.
+        # same way Alcyone does. This part of the hardware has stayed
+        # stable across the drive changes below.
         "has_fan": True,
         "fan_label": "CPU Fan",
-        # Dec 2026 hardware swap: Penelope's old dual-drive layout
-        # (system NVMe + a separate Crucial BX500 SATA SSD backing
-        # DRBD) is gone - it now has exactly one drive, a single Samsung
-        # 870 EVO SATA SSD backing everything (system + DRBD's
-        # replicated volume together). No NVMe at all any more, so
-        # GlancesClient._parse_smart's NVMe-shaped fields
-        # (config.SMART_KEYS) never match anything for this host -
-        # has_nvme tells the frontend to hide those rows instead of
-        # showing them permanently blank. has_second_drive still gates
-        # showing the drive-info block itself; for Penelope that block
-        # is now its *only* drive, not a second one, but the flag name
-        # (and the extra_drive_* field names behind it) stuck rather
-        # than renaming everything for a cosmetic-only reason.
-        "has_nvme": False,
-        "has_second_drive": True,
+        # Penelope's drive has genuinely changed twice within days of
+        # each other in Dec 2026 - each time confirmed via live
+        # /sensors + /smart rather than assumed, since guessing wrong
+        # here means either hiding real NVMe wear/health data or
+        # showing permanently-blank NVMe rows (see "has_nvme" in
+        # main.py's /api/hosts response and glances_client.py's
+        # _parse_smart docstring for how this flag is used):
+        #   1. Originally: system NVMe + a separate Crucial BX500 SATA
+        #      SSD backing DRBD (has_nvme implied True, has_second_drive
+        #      True).
+        #   2. Briefly: a single Samsung 870 EVO SATA SSD, no NVMe at
+        #      all (has_nvme False, has_second_drive True - its only
+        #      drive routed through the "extra" ATA fields).
+        #   3. Current (confirmed Dec 16 2026): a single Samsung 990
+        #      PRO NVMe, no second drive at all - back to the same
+        #      shape as Argos/Selene/Alcyone, so has_nvme/
+        #      has_second_drive are left unset below and take their
+        #      normal defaults (True/False) like every other host.
+        # If this drive changes again, re-confirm via live curl first
+        # rather than editing this blind - don't assume the next swap
+        # goes back to one of the two shapes above.
     },
 }
 
